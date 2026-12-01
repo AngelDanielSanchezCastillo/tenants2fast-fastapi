@@ -33,6 +33,9 @@ dependencies = [
     "oauth2fast-fastapi>=0.8.2",
     # 0.4.0+ ships UUIDIdMixin, SoftDeleteMixin, and soft-delete helpers.
     "tools2fast-fastapi>=0.4.0",
+    # 0.9.3+ ships the sync engine API (get_sync_engine/get_sync_connection_url)
+    # used by the tenant2fast-rbac migration for cross-DB auth_user_id backfill.
+    "pgsqlasync2fast-fastapi>=0.9.3",
     # Alembic ships the shared migration runner/env/registry.
     "alembic>=1.20.0",
 ]
