@@ -101,8 +101,11 @@ def upgrade() -> None:
         """
     )
 
-    # The map has been consumed by permissions2fast and this chain: drop it.
-    op.execute("DROP TABLE IF EXISTS _uuid_migration_user_map")
+    # The map has been consumed by permissions2fast and this chain.
+    # IMPORTANT: Do NOT drop the map here — tenant2fast-rbac (which runs on
+    # each tenant DB) needs it to backfill users.auth_user_id via a cross-DB
+    # connection. The map is now permanent historical data in the auth DB.
+    # op.execute("DROP TABLE IF EXISTS _uuid_migration_user_map")
 
 
 def downgrade() -> None:

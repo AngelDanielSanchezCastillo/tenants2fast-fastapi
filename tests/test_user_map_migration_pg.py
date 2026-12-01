@@ -9,8 +9,10 @@ The AUTH lane is composed of three chains that each own part of the schema:
 ``role_users.user_id`` and ``tenant_users.user_id`` reference ``users.id``.
 Migrating ``users`` to UUID requires dropping those external FKs, and the old
 integer values must still map to the same UUIDs. ``oauth2fast`` leaves a
-persistent ``_uuid_migration_user_map`` that the siblings consume; the last
-chain drops it.
+persistent ``_uuid_migration_user_map`` that the siblings consume. The map
+is NEVER dropped: ``tenants2fast-rbac`` (which runs on each tenant DB) reads
+it via a second sync connection to the auth DB to backfill
+``users.auth_user_id`` before converting the column to UUID.
 
 This test builds the integer baseline, seeds related rows, upgrades the three
 chains in lane order and asserts the relationships survived.
@@ -157,7 +159,9 @@ async def _assert_preserved() -> None:
                     text("SELECT to_regclass('_uuid_migration_user_map')")
                 )
             ).scalar_one()
-            assert map_table is None
+            # The map is now permanent (tenants2fast-rbac reads it via cross-DB
+            # connection to backfill users.auth_user_id before the swap).
+            assert map_table is not None
 
             cascade_count = (
                 await conn.execute(
