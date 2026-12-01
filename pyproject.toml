@@ -40,12 +40,6 @@ dependencies = [
     "alembic>=1.20.0",
 ]
 
-[tool.uv.sources]
-# Local 2fast packages (developed as sibling repos, not published to PyPI).
-pgsqlasync2fast-fastapi = { path = "../pgsqlasync2fast-fastapi", editable = true }
-oauth2fast-fastapi = { path = "../oauth2fast-fastapi", editable = true }
-permissions2fast-fastapi = { path = "../permissions2fast-fastapi", editable = true }
-
 [dependency-groups]
 dev = [
     "black",
