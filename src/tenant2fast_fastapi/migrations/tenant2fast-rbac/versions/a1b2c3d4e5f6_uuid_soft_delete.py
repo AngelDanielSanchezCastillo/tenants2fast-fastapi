@@ -101,8 +101,9 @@ def _backfill_auth_user_id_from_map(op_obj) -> None:
 
     ``_uuid_migration_user_map`` lives in the auth DB (created by oauth2fast,
     no longer dropped by tenant2fast-auth). This function opens a second sync
-    connection to the auth DB, reads the mapping, and writes it into a temp
-    table on the tenant DB so the subsequent swap can keep the values.
+    connection to the auth DB (via pgsqlasync2fast's sync engine API), reads
+    the mapping, and writes it into a temp table on the tenant DB so the
+    subsequent swap can keep the values.
 
     Offline-safe (no bind required): the auth DB read is wrapped in a
     ``try/except`` — when the auth DB is unreachable or the map does not exist
@@ -121,27 +122,13 @@ def _backfill_auth_user_id_from_map(op_obj) -> None:
         from pgsqlasync2fast_fastapi.connection import get_manager
 
         manager = get_manager()
-        auth_url = manager.config.get_connection_url("auth")
+        # Use pgsqlasync2fast's sync engine API for cross-DB access.
+        # pgsqlasync2fast owns the DB access layer and manages sync engines
+        # (psycopg2) for Alembic migrations.
+        sync_engine = manager.get_sync_engine("auth")
     except Exception as exc:
         logger.warning(
-            "auth_user_id backfill skipped (cannot resolve auth URL): %s", exc
-        )
-        return
-
-    # Convert async URL to sync for psycopg2 (Alembic runs sync).
-    sync_url = auth_url.replace("+asyncpg", "+psycopg2")
-
-    try:
-        import psycopg2  # noqa: F401 — probe for availability
-        sync_engine = sa.create_engine(sync_url)
-    except ImportError:
-        logger.warning(
-            "auth_user_id backfill skipped (psycopg2 not installed)"
-        )
-        return
-    except Exception as exc:
-        logger.warning(
-            "auth_user_id backfill skipped (cannot connect to auth DB): %s", exc
+            "auth_user_id backfill skipped (cannot get sync engine for auth DB): %s", exc
         )
         return
 
@@ -158,10 +145,7 @@ def _backfill_auth_user_id_from_map(op_obj) -> None:
         logger.warning(
             "auth_user_id backfill skipped (map unread from auth DB): %s", exc
         )
-        sync_engine.dispose()
         return
-    finally:
-        sync_engine.dispose()
 
     if not mapping:
         logger.info(
