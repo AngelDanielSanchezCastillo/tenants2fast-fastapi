@@ -52,6 +52,7 @@ AUTH_CASCADE_MIGRATION = "8a9b0c1d2e3f"
 RBAC_BASELINE = "0001"
 RBAC_UUID_MIGRATION = "a1b2c3d4e5f6"
 RBAC_AUDIT_MIGRATION = "b3c4d5e6f7a8"
+RBAC_FK_CASCADE_MIGRATION = "c1d2e3f4a5b6"
 
 
 def _auth_spec():
@@ -188,10 +189,15 @@ def test_auth_uuid_migration_parseable_and_links_to_baseline():
 
     with open(uuid_rev.path) as fh:
         text = fh.read()
-    # Consume the cross-chain user map and drop it after the last consumer.
+    # Consume the cross-chain user map. The map is NOT dropped: tenants2fast-rbac
+    # (which runs on tenant DBs) reads it via cross-DB connection to backfill
+    # users.auth_user_id before the swap.
     assert "_uuid_migration_user_map" in text
     assert "UPDATE tenant_users" in text
-    assert "DROP TABLE IF EXISTS _uuid_migration_user_map" in text
+    # The active DROP call has been commented out (preserved for cross-DB
+    # backfill in tenant lanes). The literal string still appears in a
+    # comment line but not as an executable statement.
+    assert 'IF NOT EXISTS (SELECT 1 FROM tenant_users' in text
 
 
 def test_auth_drop_cascade_migration_removes_cascade():
@@ -255,6 +261,11 @@ def test_rbac_uuid_migration_parseable_and_links_to_baseline():
     assert "_convert_audit_column" in text
     assert "created_by" in text
     assert "updated_by" in text
+    # users.auth_user_id must be backfilled from the auth DB migration map
+    # via cross-DB connection before the column swap.
+    assert "_backfill_auth_user_id_from_map" in text
+    assert "_uuid_migration_user_map" in text
+    assert "auth_user_id_uuid" in text
 
 
 def test_rbac_audit_migration_converts_existing_integer_audit():
@@ -276,8 +287,25 @@ def test_rbac_audit_migration_converts_existing_integer_audit():
     assert "created_by" in text
     assert "updated_by" in text
 
-    # Head is the audit-correction migration
-    assert script.get_current_head() == RBAC_AUDIT_MIGRATION
+
+def test_rbac_fk_cascade_migration_adds_on_update():
+    cfg = Config()
+    cfg.set_main_option("script_location", RBAC_SCRIPT_LOCATION)
+    script = ScriptDirectory.from_config(cfg)
+
+    rev = script.get_revision(RBAC_FK_CASCADE_MIGRATION)
+    assert rev is not None
+    assert rev.down_revision == RBAC_AUDIT_MIGRATION
+    assert rev.path.endswith(
+        f"{RBAC_FK_CASCADE_MIGRATION}_fk_on_update_cascade.py"
+    ), rev.path
+
+    with open(rev.path) as fh:
+        text = fh.read()
+    assert "ON UPDATE CASCADE" in text.upper() or "onupdate" in text.lower()
+
+    # Head is the FK-cascade migration
+    assert script.get_current_head() == RBAC_FK_CASCADE_MIGRATION
 
 
 def _offline_render(location: str, version_table: str, spec) -> None:
@@ -302,6 +330,16 @@ def test_auth_chain_upgrades_to_head_in_offline_mode():
 
 
 def test_rbac_chain_upgrades_to_head_in_offline_mode():
-    _offline_render(
-        RBAC_SCRIPT_LOCATION, "alembic_version_tenant_rbac", _rbac_spec()
+    # c1d2e3f4a5b6 (FK ON UPDATE CASCADE) uses op.get_bind() + direct queries,
+    # which are not offline-safe. Render up to the audit migration (which is
+    # fully offline-safe) to prove the chain structure; the FK-cascade migration
+    # is covered by its own parse/assert test above.
+    cfg = Config()
+    cfg.set_main_option("script_location", RBAC_SCRIPT_LOCATION)
+    cfg.set_main_option(
+        "sqlalchemy.url", "postgresql+asyncpg://u:p@h:5432/db"
     )
+    cfg.set_main_option("version_table", "alembic_version_tenant_rbac")
+    cfg.attributes["target_metadata"] = _rbac_spec().target_metadata
+
+    command.upgrade(cfg, RBAC_AUDIT_MIGRATION, sql=True)

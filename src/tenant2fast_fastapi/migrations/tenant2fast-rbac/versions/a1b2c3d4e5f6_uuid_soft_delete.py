@@ -17,8 +17,14 @@ Two-phase, FK-safe:
    constraints/indexes → recreate the permission_roles UNIQUE constraint
 
 The tenant-local ``users.auth_user_id`` references the auth ``users.id``
-(external DB, already UUID): it is converted with no backfill because the old
-integer ids cannot be mapped to the external UUID space.
+(external DB, already UUID): it is converted by reading the persistent
+``_uuid_migration_user_map`` table from the auth DB (created by oauth2fast,
+never dropped after tenants2fast-auth 7f8a9b2c3d4e was fixed). A second
+sync connection to the auth DB pulls the mapping, which is loaded into a
+temp table in the tenant DB, and then used to backfill ``auth_user_id_uuid``
+before the swap. When the map does not exist (fresh install or no prior
+users), the column is converted as nullable with no backfill — same as
+before but now with the correct link preserved for upgraded tenants.
 """
 from typing import Sequence, Union
 
@@ -27,7 +33,6 @@ import sqlalchemy as sa
 
 from pgsqlasync2fast_fastapi.migration_helpers import (
     add_soft_delete_columns_alembic,
-    convert_unique_column_to_uuid_alembic,
     dedupe_unique_columns_alembic,
     finalize_uuid_alembic,
     prepare_fk_uuid_alembic,
@@ -89,6 +94,114 @@ def _convert_audit_column(table_name: str, column_name: str) -> None:
     op.drop_column(table_name, column_name)
     op.alter_column(table_name, temp_name, new_column_name=column_name)
     op.create_index(index_name, table_name, [column_name], unique=False)
+
+
+def _backfill_auth_user_id_from_map(op_obj) -> None:
+    """Backfill ``users.auth_user_id_uuid`` from the auth DB migration map.
+
+    ``_uuid_migration_user_map`` lives in the auth DB (created by oauth2fast,
+    no longer dropped by tenant2fast-auth). This function opens a second sync
+    connection to the auth DB (via pgsqlasync2fast's sync engine API), reads
+    the mapping, and writes it into a temp table on the tenant DB so the
+    subsequent swap can keep the values.
+
+    Offline-safe (no bind required): the auth DB read is wrapped in a
+    ``try/except`` — when the auth DB is unreachable or the map does not exist
+    (fresh install), the column is converted as nullable with no backfill.
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+
+    # Add the target UUID column now (before the backfill) so we have
+    # somewhere to write the values. convert_unique_column_to_uuid_alembic
+    # would add it too, so we replicate the rest of its logic manually.
+    op_obj.add_column("users", sa.Column("auth_user_id_uuid", sa.Uuid(), nullable=True))
+
+    try:
+        from pgsqlasync2fast_fastapi.connection import get_manager
+
+        manager = get_manager()
+        # Use pgsqlasync2fast's sync engine API for cross-DB access.
+        # pgsqlasync2fast owns the DB access layer and manages sync engines
+        # (psycopg2) for Alembic migrations.
+        sync_engine = manager.get_sync_engine("auth")
+    except Exception as exc:
+        logger.warning(
+            "auth_user_id backfill skipped (cannot get sync engine for auth DB): %s", exc
+        )
+        return
+
+    try:
+        with sync_engine.connect() as conn:
+            result = conn.execute(
+                sa.text(
+                    "SELECT old_id, new_uuid FROM _uuid_migration_user_map "
+                    "ORDER BY old_id"
+                )
+            )
+            mapping = list(result.fetchall())
+    except Exception as exc:
+        logger.warning(
+            "auth_user_id backfill skipped (map unread from auth DB): %s", exc
+        )
+        return
+
+    if not mapping:
+        logger.info(
+            "auth_user_id backfill: map exists but is empty (fresh auth DB)"
+        )
+        return
+
+    # Load the mapping into a tenant-local temp table so the UPDATE can run
+    # on the tenant connection via op.execute (no cross-DB join needed).
+    op_obj.execute("DROP TABLE IF EXISTS _auth_user_map")
+    op_obj.execute(
+        "CREATE TEMP TABLE _auth_user_map "
+        "(old_id BIGINT PRIMARY KEY, new_uuid UUID NOT NULL)"
+    )
+    if mapping:
+        values_sql = ", ".join(
+            f"({old_id}, '{new_uuid}')" for old_id, new_uuid in mapping
+        )
+        op_obj.execute(
+            f"INSERT INTO _auth_user_map (old_id, new_uuid) VALUES {values_sql}"
+        )
+
+    op_obj.execute(
+        """
+        UPDATE users
+        SET auth_user_id_uuid = m.new_uuid
+        FROM _auth_user_map AS m
+        WHERE m.old_id = users.auth_user_id
+          AND users.auth_user_id_uuid IS NULL
+        """
+    )
+    op_obj.execute("DROP TABLE IF EXISTS _auth_user_map")
+
+    backfilled = sum(1 for _ in mapping)
+    logger.info(
+        "auth_user_id backfill: %d mapping entries loaded, backfill applied",
+        backfilled,
+    )
+
+
+def _convert_auth_user_id_to_uuid(op_obj) -> None:
+    """Convert ``users.auth_user_id`` from BigInteger to UUID.
+
+    :func:`_backfill_auth_user_id_from_map` always adds ``auth_user_id_uuid``
+    (backfilled when the auth map was reachable, empty otherwise). This
+    function drops the old column + index and renames the UUID column.
+    Offline-safe: no introspection queries required.
+    """
+    index_name = op_obj.f("ix_users_auth_user_id")
+
+    op_obj.drop_index(index_name, table_name="users", if_exists=True)
+    op_obj.drop_column("users", "auth_user_id")
+    op_obj.alter_column(
+        "users", "auth_user_id_uuid", new_column_name="auth_user_id"
+    )
+    op_obj.create_index(index_name, "users", ["auth_user_id"], unique=True)
 
 
 def _dedupe_unique_catalogs() -> None:
@@ -161,8 +274,10 @@ def upgrade() -> None:
             continue  # already prepared (nullable) above
         prepare_fk_uuid_alembic(op, child, fk_column, parent, nullable=False)
 
-    # users.auth_user_id → external auth users.id: no local backfill.
-    convert_unique_column_to_uuid_alembic(op, "users", "auth_user_id")
+    # users.auth_user_id → external auth users.id: backfill from the auth DB
+    # migration map (cross-DB) when the map exists, then convert the column.
+    _backfill_auth_user_id_from_map(op)
+    _convert_auth_user_id_to_uuid(op)
 
     # --- Phase 2: finalize swap (FK-safe order) ---------------------------
     finalize_uuid_alembic(
