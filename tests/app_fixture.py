@@ -70,7 +70,7 @@ def create_test_app() -> FastAPI:
         return {
             "id": user.id,
             "auth_user_id": user.auth_user_id,
-            "position": user.position,
+            "department_id": user.department_id,
         }
 
     @app.get("/test/tenant-required")

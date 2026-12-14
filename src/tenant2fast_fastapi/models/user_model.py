@@ -16,6 +16,8 @@ class User(TenantBaseModel, table=True):
 
     # Tenant-specific user info
     is_admin: bool = Field(default=False)
-    position: str | None = Field(default=None)
-    department: str | None = Field(default=None)
+    # ID del departamento organizacional. La tabla ``departments`` es propiedad
+    # de la app host (Metal-ERP), por eso aquí NO se declara la FK: el paquete
+    # se mantiene desacoplado y la app crea la restricción a nivel de BD.
+    department_id: UUID | None = Field(default=None, index=True)
     # is_active removed — soft-delete via SoftDeleteMixin (deleted_at)

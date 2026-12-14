@@ -47,8 +47,7 @@ def _user_response(user) -> UserResponse:
     return UserResponse(
         id=user.id,
         auth_user_id=user.auth_user_id,
-        position=user.position,
-        department=user.department,
+        department_id=user.department_id,
         is_admin=user.is_admin,
         created_at=user.created_at,
         updated_at=user.updated_at,
