@@ -13,7 +13,7 @@ from tenant2fast_fastapi.models.user_model import User
 async def test_get_current_tenant_user_returns_record(test_user, test_tenant, user_tenant_link, tenant_session):
     """Verify that get_current_tenant_user returns the correct tenant-internal user."""
     # 1. Create User in tenant DB
-    t_user = User(auth_user_id=test_user.id, position="Developer")
+    t_user = User(auth_user_id=test_user.id)
     tenant_session.add(t_user)
     await tenant_session.commit()
     await tenant_session.refresh(t_user)
@@ -29,7 +29,7 @@ async def test_get_current_tenant_user_returns_record(test_user, test_tenant, us
         data = response.json()
         assert data["id"] == str(t_user.id)
         assert data["auth_user_id"] == str(test_user.id)
-        assert data["position"] == "Developer"
+        assert data["department_id"] is None
 
 
 @pytest.mark.asyncio

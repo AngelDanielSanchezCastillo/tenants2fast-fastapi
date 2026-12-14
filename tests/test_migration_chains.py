@@ -53,6 +53,7 @@ RBAC_BASELINE = "0001"
 RBAC_UUID_MIGRATION = "a1b2c3d4e5f6"
 RBAC_AUDIT_MIGRATION = "b3c4d5e6f7a8"
 RBAC_FK_CASCADE_MIGRATION = "c1d2e3f4a5b6"
+RBAC_DEPARTMENT_MIGRATION = "d4e5f6a7b8c9"
 
 
 def _auth_spec():
@@ -304,8 +305,8 @@ def test_rbac_fk_cascade_migration_adds_on_update():
         text = fh.read()
     assert "ON UPDATE CASCADE" in text.upper() or "onupdate" in text.lower()
 
-    # Head is the FK-cascade migration
-    assert script.get_current_head() == RBAC_FK_CASCADE_MIGRATION
+    # Head is the department_id migration
+    assert script.get_current_head() == RBAC_DEPARTMENT_MIGRATION
 
 
 def _offline_render(location: str, version_table: str, spec) -> None:

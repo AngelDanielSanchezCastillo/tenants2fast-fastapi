@@ -74,8 +74,7 @@ class UserResponse(BaseModel):
     """Response for user data."""
     id: UUID
     auth_user_id: UUID
-    position: str | None = None
-    department: str | None = None
+    department_id: UUID | None = None
     is_admin: bool = False
     created_at: datetime
     updated_at: datetime

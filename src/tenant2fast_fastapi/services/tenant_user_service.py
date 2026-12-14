@@ -49,8 +49,7 @@ async def add_user_to_tenant(
         # 3. Create User in tenant DB
         tenant_user = TenantUserModel(
             auth_user_id=user_data.auth_user_id,
-            position=user_data.position,
-            department=user_data.department,
+            department_id=user_data.department_id,
             is_admin=user_data.is_admin,
         )
         tenant_session.add(tenant_user)
@@ -103,7 +102,7 @@ async def update_tenant_user(
 
     # Only update fields that exist in User model
     update_data = user_data.model_dump(exclude_unset=True)
-    valid_fields = {'position', 'department', 'is_admin'}
+    valid_fields = {'department_id', 'is_admin'}
     for key, value in update_data.items():
         if key in valid_fields:
             setattr(tenant_user, key, value)

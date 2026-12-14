@@ -7,8 +7,7 @@ from pydantic import BaseModel, ConfigDict
 class TenantUserBase(BaseModel):
     """Base schema for TenantUser."""
     auth_user_id: UUID
-    position: str | None = None
-    department: str | None = None
+    department_id: UUID | None = None
     is_admin: bool = False
 
     model_config = ConfigDict(from_attributes=True)
@@ -30,8 +29,7 @@ class TenantUserRead(TenantUserBase):
 
 class TenantUserUpdate(BaseModel):
     """Schema to update a TenantUser."""
-    position: str | None = None
-    department: str | None = None
+    department_id: UUID | None = None
     is_admin: bool | None = None
 
     model_config = ConfigDict(from_attributes=True)

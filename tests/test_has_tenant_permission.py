@@ -22,7 +22,7 @@ from tenant2fast_fastapi.models.assignments_model import (
 async def setup_rbac(tenant_session, test_user):
     """Setup a basic RBAC structure in the tenant DB."""
     # 1. Create User in tenant DB
-    t_user = User(auth_user_id=test_user.id, position="Manager")
+    t_user = User(auth_user_id=test_user.id)
     tenant_session.add(t_user)
     await tenant_session.commit()
     await tenant_session.refresh(t_user)
